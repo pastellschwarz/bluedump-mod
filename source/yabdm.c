@@ -718,84 +718,75 @@ void zero_sig(signed_blob *sig)
 	memset(sig_ptr + 4, 0, SIGNATURE_SIZE(sig) - 4);
 }
 
-void brute_tmd(tmd *p_tmd)
+/* Hashes the signed part of a TMD/Ticket, as IOS does when checking the signature */
+static void payload_hash(signed_blob *data, bool is_tmd, sha1 hash)
 {
-	u16 fill;
-	for (fill = 0; fill < 65535; fill++)
-	{
-		p_tmd->fill3 = fill;
-		sha1 hash;
-		//logfile("\r\nSHA1(%p, %x, %p)\r\n", p_tmd, TMD_SIZE(p_tmd), hash);
-		SHA1((u8 *)p_tmd, TMD_SIZE(p_tmd), hash);
-		
-		if (hash[0]==0)
-		{
-			//logfile("Setting fill3 to %04hx... ", fill);
-			break;
-		}
-	}
+	void *payload = SIGNATURE_PAYLOAD(data);
+	u32 len = (is_tmd ? (u32)TMD_SIZE((tmd *)payload) : (u32)sizeof(tik));
+	SHA1((u8 *)payload, len, hash);
 }
 
-void brute_tik(tik *p_tik)
+bool brute_tmd(signed_blob *data)
 {
-	u16 fill;
-	for (fill = 0; fill < 65535; fill++)
-	{
-		p_tik->padding = fill;
-		sha1 hash;
-		//logfile("\r\nSHA1(%p, %x, %p)\r\n", p_tmd, TMD_SIZE(p_tmd), hash);
-		SHA1((u8 *)p_tik, sizeof(tik), hash);
-		
-		if (hash[0]==0)
-		{
-			//logfile("Setting padding to %04hx... ", fill);
-			break;
-		}
-	}
-}
+	tmd *p_tmd = (tmd *)SIGNATURE_PAYLOAD(data);
+	u32 fill;
+	sha1 hash;
 
-bool check_if_fakesigned(signed_blob *data)
-{
-	u32 *sig = (u32 *)data;
-	if (sig[4] == 0) return true;
+	for (fill = 0; fill <= 0xFFFF; fill++)
+	{
+		p_tmd->fill3 = (u16)fill;
+		payload_hash(data, true, hash);
+		if (hash[0] == 0) return true;
+	}
+
 	return false;
+}
+
+bool brute_tik(signed_blob *data)
+{
+	tik *p_tik = (tik *)SIGNATURE_PAYLOAD(data);
+	u32 fill;
+	sha1 hash;
+
+	for (fill = 0; fill <= 0xFFFF; fill++)
+	{
+		p_tik->padding = (u16)fill;
+		payload_hash(data, false, hash);
+		if (hash[0] == 0) return true;
+	}
+
+	return false;
+}
+
+/* Trucha bug: the signature must be zeroed and the payload's SHA-1 must start with 0x00 */
+bool check_if_fakesigned(signed_blob *data, bool is_tmd)
+{
+	u8 *sig_ptr = (u8 *)data;
+	u32 i, sig_size = SIGNATURE_SIZE(data);
+
+	for (i = 4; i < sig_size; i++)
+	{
+		if (sig_ptr[i] != 0) return false;
+	}
+
+	sha1 hash;
+	payload_hash(data, is_tmd, hash);
+
+	return (hash[0] == 0);
 }
 
 void forge(signed_blob *data, bool is_tmd, bool verbose)
 {
-	if (!check_if_fakesigned(data))
-	{
-		zero_sig(data);
-		
-		if (is_tmd)
-		{
-			brute_tmd(SIGNATURE_PAYLOAD(data));
-		} else {
-			brute_tik(SIGNATURE_PAYLOAD(data));
-		}
-		
-		if (verbose)
-		{
-			printf("Forged %s signature. ", (is_tmd ? "TMD" : "Ticket"));
-			logfile("Forged %s signature. ", (is_tmd ? "TMD" : "Ticket"));
-		}
-	} else {
-		if (verbose)
-		{
-			printf("%s already fakesigned. ", (is_tmd ? "TMD" : "Ticket"));
-			logfile("%s already fakesigned. ", (is_tmd ? "TMD" : "Ticket"));
-		}
-	}
-	
+	/* All payload modifications must happen before brute-forcing the hash */
 	u8 *ptr = (u8*)data;
-	
+
 	if (!is_tmd)
 	{
 		/* Wipe Console ID and ECDH data to avoid installation errors on other Wiis */
 		memset(ptr + 0x180, 0, 0x3C);
 		memset(ptr + 0x1D8, 0, 4);
 	}
-	
+
 	if (change_region)
 	{
 		if (is_tmd)
@@ -825,6 +816,30 @@ void forge(signed_blob *data, bool is_tmd, bool verbose)
 		{
 			printf("Region changed to 0x%02x. ", region);
 			logfile("Region changed to 0x%02x. ", region);
+		}
+	}
+
+	if (!check_if_fakesigned(data, is_tmd))
+	{
+		zero_sig(data);
+
+		bool ok = (is_tmd ? brute_tmd(data) : brute_tik(data));
+		if (!ok)
+		{
+			/* Always report this, even in non-verbose mode */
+			printf("Failed to fakesign %s! ", (is_tmd ? "TMD" : "Ticket"));
+			logfile("Failed to fakesign %s! ", (is_tmd ? "TMD" : "Ticket"));
+		} else
+		if (verbose)
+		{
+			printf("Forged %s signature. ", (is_tmd ? "TMD" : "Ticket"));
+			logfile("Forged %s signature. ", (is_tmd ? "TMD" : "Ticket"));
+		}
+	} else {
+		if (verbose)
+		{
+			printf("%s already fakesigned. ", (is_tmd ? "TMD" : "Ticket"));
+			logfile("%s already fakesigned. ", (is_tmd ? "TMD" : "Ticket"));
 		}
 	}
 }
@@ -2451,6 +2466,9 @@ s32 Wad_Dump(u64 id, char *path)
 		u32 tocopy = ftell(wadout);
 		size -= tocopy;
 		
+		/* Content records were removed from the TMD, so its hash must be brute-forced again */
+		forge((signed_blob *)tmdmod, true, false);
+
 		fseek(wadout, 0xA40 + round64(header->tik_len), SEEK_SET);
 		__fwrite(tmdmod, round64(tmdmodsize), 1, wadout);
 		u32 towrite = ftell(wadout);
