@@ -56,6 +56,11 @@ Thanks to
 Changelog
 --------------
 
+**YABDM v1.86.1 (December 18th, 2026 - pastellschwarz)**
+
+* Fix the signature of fake-signed tickets.
+* Fix a regressing in sha1 calculation introduced in v1.84, which prevented dumpting the "3D Pixel Racing" demo on a European vWii.
+
 **YABDM v1.86 (February 4th, 2024 - DarkMatterCore):**
 
 * Fix building with latest devkitPPC + libogc releases.

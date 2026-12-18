@@ -7,7 +7,7 @@
 #include <runtimeiospatch.h>
 #include <malloc.h>
 
-#define VERSION "1.86"
+#define VERSION "1.86.1"
 
 #define MAXPATHLEN 256
 
