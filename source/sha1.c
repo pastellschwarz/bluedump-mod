@@ -303,8 +303,6 @@ void SHA1ProcessMessageBlock(SHA1Context *context)
 
 void SHA1PadMessage(SHA1Context *context)
 {
-	context->Message_Block[context->Message_Block_Index++] = 0x80;
-	
 	/*
 	*  Check to see if the current message block is too small to hold
 	*  the initial padding bits and length.  If so, we will pad the
@@ -313,8 +311,11 @@ void SHA1PadMessage(SHA1Context *context)
 	*/
 	if (context->Message_Block_Index > 55)
 	{
+		context->Message_Block[context->Message_Block_Index++] = 0x80;
 		while(context->Message_Block_Index < 64) context->Message_Block[context->Message_Block_Index++] = 0;
 		SHA1ProcessMessageBlock(context);
+	} else {
+		context->Message_Block[context->Message_Block_Index++] = 0x80;
 	}
 	
 	while(context->Message_Block_Index < 56) context->Message_Block[context->Message_Block_Index++] = 0;
